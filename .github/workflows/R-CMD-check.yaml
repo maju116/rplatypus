@@ -259,12 +259,17 @@ jobs:
 
       # The version is the one `pyproject.toml` pins in the engine, and it is written here
       # because this repository has no pyproject of its own to read it from. That makes it a
-      # second copy of one fact with nothing holding the two together: a ruff bump over there
-      # desynchronises the rules over here, silently, until the first new rule fires. The
-      # engine's bump to 0.17.2 is `maju116/pyplatypus#283` and this travels with it in the
-      # same sitting rather than afterwards.
-      - run: uvx ruff@0.17.3 check inst/python
-      - run: uvx ruff@0.17.3 format --check --diff inst/python
+      # second copy of one fact, and until `rplatypus#261` nothing held the two together: a
+      # ruff bump over there desynchronised the rules over here, silently, until the first
+      # new rule fired. `tests/testthat/test-linter-pin.R` reads the engine's manifest and
+      # compares BOTH of these lines against it now, so the bump arrives as a red suite
+      # rather than as nothing at all - which is the engine pin's own ratchet one field over.
+      #
+      # Each bump still travels in the same sitting as the engine's rather than afterwards:
+      # 0.16.10 to 0.17.2 with `maju116/pyplatypus#283`, 0.17.2 to 0.17.3 with `#340`, and
+      # 0.17.3 to 0.17.6 with `#479`.
+      - run: uvx ruff@0.17.6 check inst/python
+      - run: uvx ruff@0.17.6 format --check --diff inst/python
 
       # The issue forms and the pull-request template, held to the shape pyplatypus shares.
       # Here rather than in `tests/testthat/` because `.github` is in `.Rbuildignore`: a test
