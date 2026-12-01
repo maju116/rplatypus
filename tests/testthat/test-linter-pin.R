@@ -106,9 +106,12 @@ test_that("the ruff this package runs is the one the engine pins", {
     info = sprintf(
       paste0(
         "this package runs `uvx ruff@%s` and the engine pins `ruff==%s`.\n",
-        "  Four copies live outside that pin: the engine's `pyproject.toml`, the two ",
-        "`uvx ruff@` lines in\n  `.github/workflows/R-CMD-check.yaml`, and the workbench's ",
-        "§3D.7 and §7. Move them together."
+        "  SEVEN live copies carry that number outside the engine's own pin, counted ",
+        "2026-12-01\n  rather than carried: the two `uvx ruff@` lines in ",
+        "`.github/workflows/R-CMD-check.yaml`, which\n  this test compares, and five in the ",
+        "workbench's CLAUDE.md - two in §3D.7, two in §7\n  and one in §3F's own prose, ",
+        "which nothing reads. This message said FOUR until that count\n  was taken, which ",
+        "is the §3F row's failure mode one level in. Move them together."
       ),
       mine, theirs
     )
