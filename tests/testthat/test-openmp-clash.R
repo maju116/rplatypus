@@ -54,7 +54,7 @@ test_that("it follows the chain to a runtime the library's own name does not men
   # The decisive case: `libRblas.dylib` carries OpenMP through `libopenblas`, and neither
   # the path R reports nor the word `openblas` contains the letters `omp`.
   expect_identical(
-    openmp_runtime_behind(libraries = f$blas, otool = f$otool),
+    rplatypus:::openmp_runtime_behind(libraries = f$blas, otool = f$otool),
     f$omp
   )
   expect_false(grepl("omp", basename(f$blas), ignore.case = TRUE))
@@ -64,7 +64,7 @@ test_that("it follows the chain to a runtime the library's own name does not men
 test_that("a runtime named directly is found without the hop", {
   f <- fixture()
   expect_identical(
-    openmp_runtime_behind(libraries = f$openblas, otool = f$otool),
+    rplatypus:::openmp_runtime_behind(libraries = f$openblas, otool = f$otool),
     f$omp
   )
 })
@@ -72,7 +72,7 @@ test_that("a runtime named directly is found without the hop", {
 test_that("LAPACK is asked as well as BLAS", {
   f <- fixture()
   expect_identical(
-    openmp_runtime_behind(libraries = c(f$clean_blas, f$lapack), otool = f$otool),
+    rplatypus:::openmp_runtime_behind(libraries = c(f$clean_blas, f$lapack), otool = f$otool),
     f$omp
   )
 })
@@ -82,31 +82,34 @@ test_that("a BLAS that carries no OpenMP is left alone", {
   # The specificity control, and the reason this follows dependencies rather than names:
   # an OpenBLAS threaded with pthreads pulls no libomp, and a check keyed on the word
   # `openblas` would condemn it.
-  expect_null(openmp_runtime_behind(libraries = f$clean_blas, otool = f$otool))
+  expect_null(rplatypus:::openmp_runtime_behind(libraries = f$clean_blas, otool = f$otool))
 })
 
 test_that("it answers NULL rather than failing when it cannot look", {
   f <- fixture()
-  expect_null(openmp_runtime_behind(libraries = f$blas, otool = ""))
+  expect_null(rplatypus:::openmp_runtime_behind(libraries = f$blas, otool = ""))
   # Length zero as well as empty. This is a contract rather than a catch: measured, the
   # early return above it can be deleted and every case here still passes, because the
   # tryCatch around the call answers the same NULL by a longer road.
-  expect_null(openmp_runtime_behind(libraries = f$blas, otool = character()))
-  expect_null(openmp_runtime_behind(libraries = character(), otool = f$otool))
+  expect_null(rplatypus:::openmp_runtime_behind(libraries = f$blas, otool = character()))
+  expect_null(rplatypus:::openmp_runtime_behind(libraries = character(), otool = f$otool))
   expect_null(
-    openmp_runtime_behind(libraries = file.path(f$root, "not-here.dylib"), otool = f$otool)
+    rplatypus:::openmp_runtime_behind(
+      libraries = file.path(f$root, "not-here.dylib"),
+      otool = f$otool
+    )
   )
 })
 
 test_that("the warning fires on macOS, names the runtime, and is a warning", {
   f <- fixture()
   expect_warning(
-    check_openmp_clash(sysname = "Darwin", libraries = f$blas, otool = f$otool),
+    rplatypus:::check_openmp_clash(sysname = "Darwin", libraries = f$blas, otool = f$otool),
     "already carries an OpenMP runtime",
     fixed = TRUE
   )
   caught <- tryCatch(
-    check_openmp_clash(sysname = "Darwin", libraries = f$blas, otool = f$otool),
+    rplatypus:::check_openmp_clash(sysname = "Darwin", libraries = f$blas, otool = f$otool),
     warning = function(w) conditionMessage(w)
   )
   expect_match(caught, f$omp, fixed = TRUE)
@@ -120,9 +123,11 @@ test_that("nothing is said off macOS, or when no runtime is behind the BLAS", {
   f <- fixture()
   # The same inputs that warn above: only the platform differs, so this is the gate and
   # not a second way of finding nothing.
-  expect_silent(check_openmp_clash(sysname = "Linux", libraries = f$blas, otool = f$otool))
   expect_silent(
-    check_openmp_clash(sysname = "Darwin", libraries = f$clean_blas, otool = f$otool)
+    rplatypus:::check_openmp_clash(sysname = "Linux", libraries = f$blas, otool = f$otool)
+  )
+  expect_silent(
+    rplatypus:::check_openmp_clash(sysname = "Darwin", libraries = f$clean_blas, otool = f$otool)
   )
 })
 
@@ -132,7 +137,7 @@ test_that("shim() asks before the import that loads torch, not after it", {
   # moment the second OpenMP runtime arrives. A warning printed after it would be printed
   # by a process that has already ended. Asked of the deparsed body, which is what an
   # installed package has - the same instrument `.onLoad`'s own receipt uses.
-  body_lines <- deparse(body(shim))
+  body_lines <- deparse(body(rplatypus:::shim))
   checked <- grep("check_openmp_clash_once", body_lines)
   imported <- grep("import_from_path", body_lines)
   expect_length(checked, 1L)
