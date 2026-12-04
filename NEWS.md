@@ -23,6 +23,63 @@ drifted underneath it.
 
 ## [0.3.2] - unreleased
 
+### 2026-12-04 - macOS: two OpenMP runtimes in one process, said before the import
+
+**The engine it needs: `0.8.0a85`**, unchanged. This needs no engine release, because the
+clash is a property of the R the user already has rather than of anything the engine does.
+
+`maju116/rplatypus#349`. On an Apple M3 with R installed from Homebrew, the first call that
+crosses the bridge ends the session - `OMP: Error #15`, then `Abort trap: 6` - and this
+package said nothing first. The mechanism was measured on both halves rather than reasoned
+about: Homebrew's `r` depends on `openblas` and `openblas` depends on `libomp`, read off the
+formulae; and torch's arm64 macOS wheel ships its own `libomp.dylib`, read out of that
+wheel's central directory by an HTTP range rather than by downloading 81 MB. reticulate runs
+Python **inside the R process**, so both runtimes arrive in one program, and what an OpenMP
+runtime does about that is end the program. There is no condition R can catch.
+
+`shim()` asks before it imports, and the placement is the whole of it rather than a detail.
+The import is `import pyplatypus`, that loads torch, and that is the moment the second
+runtime arrives - so a warning after it would be printed by a process that has already
+stopped existing.
+
+**It follows the dependency chain rather than matching a name**, which is the correction of
+this project's own first instrument. `otool -L libRblas.dylib` piped through a search for
+`omp` prints nothing on exactly the machine that has the problem, because the chain runs
+through `openblas` and the word `openblas` does not contain the letters `omp`. So
+`openmp_runtime_behind()` asks what R's own BLAS and LAPACK pull in, asks the same of
+whatever those name, and reports the runtime it finds. Walking the chain is also the more
+specific question: an OpenBLAS built on pthreads pulls in no `libomp` at all, and this says
+so instead of condemning it for its name.
+
+**A warning rather than a refusal, which is a decision and not caution.** An R whose BLAS
+carries no OpenMP - the build from CRAN, rather than one from a package manager - does not
+have this at all, so refusing would stop sessions that work. `check_openmp_clash()` names
+`KMP_DUPLICATE_LIB_OK=TRUE` because the runtime's own abort message names it, and repeats in
+the same breath what that runtime says about it: it may crash, or silently produce wrong
+numbers.
+
+**What is not claimed: this has never fired on a real machine.** There is no macOS here, so
+the message's content rests on the mechanism and the detection rests on following the chain,
+neither on a reading taken from the platform it is about. It goes into
+`measurements/macos-r-check.sh` first, where the next report from that machine exercises it
+for nothing. A guard written for a platform nobody here can run is a guard nothing here can
+catch.
+
+`tests/testthat/test-openmp-clash.R` holds it with twenty assertions over a fixture of empty
+library files and a stub `otool`: the chain followed to a runtime whose name does not mention
+it, a runtime named directly, LAPACK asked as well as BLAS, a pthread OpenBLAS left alone,
+`NULL` rather than an error on a machine with no command line tools, the warning firing on
+Darwin and nowhere else, and `shim()` asking before the import rather than after it. Seven
+mutations of the code, six caught - the seventh removes an early return whose own `tryCatch`
+reaches the same `NULL`, so it is recorded as unobservable rather than as a gap.
+
+**And the `engine` job found a defect in that test file which the ordinary suite cannot
+see.** Those twenty assertions called the three internals bare. That resolves under
+`load_all`, which is the permissive form, and does not exist in an installed package, so the
+job running `test_dir` without a `package` argument gave eight errors. The suite against the
+published engine reads 2356 assertions before that repair and 2356 after it, which is the
+measurement rather than a reassurance about either.
+
 ### 2026-11-13 (later) - The number moves, because 0.3.1 is published
 
 **The engine it needs: `0.8.0a85`**, unchanged. Nothing about what the package does moves
