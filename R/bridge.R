@@ -274,23 +274,57 @@ check_engine_version_once <- function() {
 #' meets a second copy - `OMP: Error #15`, then `Abort trap: 6`, measured on an Apple M3
 #' Pro with R from Homebrew on 2026-12-02.
 #'
-#' **It follows the dependency chain rather than matching a name, and that is the whole
-#' design.** The chain is `libRblas -> libopenblas -> libomp`, so the library R names is
-#' usually not the one that carries OpenMP, and `openblas` does not contain the letters
-#' `omp` - a grep for them over `libRblas` prints nothing on exactly the machine that has
-#' the problem. Following the chain is also the more specific test: an OpenBLAS built with
-#' pthreads pulls no `libomp`, and this says so instead of condemning it by its name.
+#' **It follows the dependency chain rather than matching a name - though not for the
+#' reason this comment first gave.** The first version argued that a grep for `omp` over
+#' R's BLAS cannot match, because the chain is `libRblas -> libopenblas -> libomp` and
+#' `openblas` does not carry those letters. A report from an M3 Pro on 2026-12-08 refutes
+#' it: `libomp.dylib` is a DIRECT dependency of that machine's BLAS, so such a grep would
+#' have matched. What the field reading vindicates instead is asking about LINKAGE rather
+#' than about a name, and it does so from both sides at once - the library there is called
+#' `libopenblasp`, where `p` is OpenBLAS's pthreads suffix, and it links `libomp` anyway.
+#' So a name is wrong in both directions: it misses an `openblas` that carries the runtime,
+#' and it clears a `libopenblasp` that is not clean.
 #'
 #' `extSoftVersion()` rather than `sessionInfo()`: measured equal on the BLAS path and
 #' cheaper, because it does not walk the loaded packages.
 #'
-#' @param libraries Paths to ask about. Both of R's own by default.
+#' @param libraries Paths to ask about. R's own BLAS and LAPACK by default, through
+#'   `math_libraries()` rather than through an expression written here - see that function
+#'   for why a default argument is a thing nothing tests.
 #' @param otool The tool that reads a Mach-O's dependencies. Absent on a machine with no
 #'   command line tools, which is answered with NULL rather than an error.
 #' @return The path of the OpenMP runtime found, or NULL.
 #' @keywords internal
 #' @noRd
-openmp_runtime_behind <- function(libraries = unname(extSoftVersion()[c("BLAS", "LAPACK")]),
+#' R's own BLAS and LAPACK, as paths
+#'
+#' Its own function rather than an expression in `openmp_runtime_behind()`'s signature, so
+#' that something can test it. As a default argument it was exercised by NOTHING - every
+#' test of that function supplies `libraries`, so the expression never ran - and it was
+#' wrong for the whole of its short life: `extSoftVersion()` carries eleven names and
+#' `LAPACK` is not one of them, so `extSoftVersion()[c("BLAS", "LAPACK")]` answered the
+#' BLAS path and an `NA`, which the caller then filtered away. The LAPACK half never
+#' existed in production while a test named after it passed, because that test passes the
+#' paths in. Found on 2026-12-08 by calibrating the function against a field report.
+#'
+#' `La_library()` is where R keeps that answer. Single-bracket indexing on
+#' `extSoftVersion()` rather than `[[`, because a missing name is then an `NA` to filter
+#' instead of an error - which is exactly what kept this quiet, and is still the behaviour
+#' worth having on a build that reports neither.
+#'
+#' @return Zero to two paths, deduplicated, with anything missing or empty dropped. A
+#'   build whose BLAS and LAPACK are one library answers once rather than twice.
+#' @keywords internal
+#' @noRd
+math_libraries <- function() {
+  paths <- c(
+    unname(extSoftVersion()["BLAS"]),
+    tryCatch(La_library(), error = function(e) NA_character_)
+  )
+  unique(paths[!is.na(paths) & nzchar(paths)])
+}
+
+openmp_runtime_behind <- function(libraries = math_libraries(),
                                   otool = Sys.which("otool")) {
   # An early return rather than a guard, which is worth the distinction because it was
   # measured: delete it and every test here still passes, since the `tryCatch` below

@@ -42,14 +42,22 @@ The import is `import pyplatypus`, that loads torch, and that is the moment the 
 runtime arrives - so a warning after it would be printed by a process that has already
 stopped existing.
 
-**It follows the dependency chain rather than matching a name**, which is the correction of
-this project's own first instrument. `otool -L libRblas.dylib` piped through a search for
-`omp` prints nothing on exactly the machine that has the problem, because the chain runs
-through `openblas` and the word `openblas` does not contain the letters `omp`. So
-`openmp_runtime_behind()` asks what R's own BLAS and LAPACK pull in, asks the same of
-whatever those name, and reports the runtime it finds. Walking the chain is also the more
-specific question: an OpenBLAS built on pthreads pulls in no `libomp` at all, and this says
-so instead of condemning it for its name.
+**It follows the dependency chain rather than matching a name.** `openmp_runtime_behind()`
+asks what R's own BLAS and LAPACK pull in, asks the same of whatever those name, and reports
+the runtime it finds.
+
+**The first draft of this paragraph gave a reason for that which a field report then
+refuted, and it is corrected here rather than quietly dropped.** It argued that a search for
+`omp` over R's BLAS cannot match, because the chain runs `libRblas -> libopenblas -> libomp`
+and `openblas` does not carry those letters. On the M3 Pro that reported this,
+`libomp.dylib` is a **direct** dependency of the BLAS, so such a search would have matched.
+
+What that reading does establish is the better argument, and it gives it from both sides at
+once: the library there is called `libopenblasp`, where `p` is OpenBLAS's pthreads suffix,
+and it links `libomp` anyway. So a name is wrong in both directions - it misses an
+`openblas` that carries the runtime, and it clears a `libopenblasp` that is not clean.
+Asking about linkage is what is right, and the detection was calibrated against that exact
+chain before this was written.
 
 **A warning rather than a refusal, which is a decision and not caution.** An R whose BLAS
 carries no OpenMP - the build from CRAN, rather than one from a package manager - does not
@@ -72,6 +80,22 @@ it, a runtime named directly, LAPACK asked as well as BLAS, a pthread OpenBLAS l
 Darwin and nowhere else, and `shim()` asking before the import rather than after it. Seven
 mutations of the code, six caught - the seventh removes an early return whose own `tryCatch`
 reaches the same `NULL`, so it is recorded as unobservable rather than as a gap.
+
+**Calibrating the detection against that report is what found a defect in it, in the one
+place no test could look.** Its default argument read
+`extSoftVersion()[c("BLAS", "LAPACK")]`, and `extSoftVersion()` carries eleven names of
+which `LAPACK` is not one - so it answered the BLAS path and an `NA` the function then
+filtered away in silence. The LAPACK half never ran at all, while a test named *LAPACK is
+asked as well as BLAS* passed, because that test supplies the paths. A default argument is
+exercised by nothing when every test passes the argument in. It is `math_libraries()` now,
+its own function so that something can test it, reading `La_library()` for the half R does
+not report through `extSoftVersion()`.
+
+**And the first test written for that helper could not fail.** It asserted four things the
+helper guarantees by construction - no `NA`, nothing empty, a length floor, uniqueness -
+because the helper filters and deduplicates, so a mutation named *put the old expression
+back* passed. Four assertions replaced seven, and the two that bind are that R's reported
+BLAS and R's reported LAPACK are both in the answer.
 
 **And the `engine` job found a defect in that test file which the ordinary suite cannot
 see.** Those twenty assertions called the three internals bare. That resolves under

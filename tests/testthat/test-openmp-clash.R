@@ -144,3 +144,42 @@ test_that("shim() asks before the import that loads torch, not after it", {
   expect_gte(length(imported), 1L)
   expect_lt(checked[[1L]], imported[[1L]])
 })
+
+test_that("math_libraries() carries BOTH of R's own, not only the BLAS", {
+  # This is the default argument of the function above, and as an expression in a signature
+  # it was exercised by NOTHING: every other test in this file passes `libraries` in. It was
+  # also wrong - `extSoftVersion()` carries eleven names and `LAPACK` is not one of them, so
+  # `extSoftVersion()[c("BLAS", "LAPACK")]` answered the BLAS path and an `NA` which the
+  # caller filtered away in silence. The LAPACK half never ran in production while this
+  # file's own "LAPACK is asked as well as BLAS" test passed, because that test supplies the
+  # paths. Found on 2026-12-08 by calibrating against a field report.
+  #
+  # There are four assertions here and there were seven. `anyNA`, `all(nzchar())`,
+  # `length >= 1` and `unique` were dropped for being unable to fail: the helper filters and
+  # deduplicates, so every one of them was true by construction. A mutation named "put the
+  # old expression back" passed because of exactly that, which is how they were caught.
+  libs <- rplatypus:::math_libraries()
+
+  blas <- unname(extSoftVersion()["BLAS"])
+  la <- tryCatch(La_library(), error = function(e) NA_character_)
+
+  # Asserted rather than made conditional: an R reporting neither is a finding worth a red
+  # test rather than a case to skip quietly past.
+  expect_false(is.na(blas))
+  expect_false(is.na(la))
+
+  # The two that bind. Dropping either source from the helper fails exactly one of them, and
+  # the LAPACK line is the defect's own case.
+  expect_true(blas %in% libs)
+  expect_true(la %in% libs)
+})
+
+test_that("openmp_runtime_behind() takes its default FROM that function", {
+  # A correct helper wired to nothing is the same defect one layer up, which is why this is
+  # asked of the formals rather than by calling anything: every other test here supplies its
+  # own paths, so none of them can see what the signature says.
+  expect_identical(
+    formals(rplatypus:::openmp_runtime_behind)$libraries,
+    quote(math_libraries())
+  )
+})
