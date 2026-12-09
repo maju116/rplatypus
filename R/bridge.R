@@ -266,6 +266,150 @@ check_engine_version_once <- function() {
   check_engine_version()
 }
 
+#' The OpenMP runtime this R already carries, if it carries one
+#'
+#' An R linked to an OpenMP BLAS cannot hold torch in the same process. reticulate runs
+#' Python **inside** this process, the torch wheel for arm64 macOS ships
+#' `torch/lib/libomp.dylib` of its own, and the OpenMP runtime ends the program when it
+#' meets a second copy - `OMP: Error #15`, then `Abort trap: 6`, measured on an Apple M3
+#' Pro with R from Homebrew on 2026-12-02.
+#'
+#' **It follows the dependency chain rather than matching a name - though not for the
+#' reason this comment first gave.** The first version argued that a grep for `omp` over
+#' R's BLAS cannot match, because the chain is `libRblas -> libopenblas -> libomp` and
+#' `openblas` does not carry those letters. A report from an M3 Pro on 2026-12-08 refutes
+#' it: `libomp.dylib` is a DIRECT dependency of that machine's BLAS, so such a grep would
+#' have matched. What the field reading vindicates instead is asking about LINKAGE rather
+#' than about a name, and it does so from both sides at once - the library there is called
+#' `libopenblasp`, where `p` is OpenBLAS's pthreads suffix, and it links `libomp` anyway.
+#' So a name is wrong in both directions: it misses an `openblas` that carries the runtime,
+#' and it clears a `libopenblasp` that is not clean.
+#'
+#' `extSoftVersion()` rather than `sessionInfo()`: measured equal on the BLAS path and
+#' cheaper, because it does not walk the loaded packages.
+#'
+#' @param libraries Paths to ask about. R's own BLAS and LAPACK by default, through
+#'   `math_libraries()` rather than through an expression written here - see that function
+#'   for why a default argument is a thing nothing tests.
+#' @param otool The tool that reads a Mach-O's dependencies. Absent on a machine with no
+#'   command line tools, which is answered with NULL rather than an error.
+#' @return The path of the OpenMP runtime found, or NULL.
+#' @keywords internal
+#' @noRd
+#' R's own BLAS and LAPACK, as paths
+#'
+#' Its own function rather than an expression in `openmp_runtime_behind()`'s signature, so
+#' that something can test it. As a default argument it was exercised by NOTHING - every
+#' test of that function supplies `libraries`, so the expression never ran - and it was
+#' wrong for the whole of its short life: `extSoftVersion()` carries eleven names and
+#' `LAPACK` is not one of them, so `extSoftVersion()[c("BLAS", "LAPACK")]` answered the
+#' BLAS path and an `NA`, which the caller then filtered away. The LAPACK half never
+#' existed in production while a test named after it passed, because that test passes the
+#' paths in. Found on 2026-12-08 by calibrating the function against a field report.
+#'
+#' `La_library()` is where R keeps that answer. Single-bracket indexing on
+#' `extSoftVersion()` rather than `[[`, because a missing name is then an `NA` to filter
+#' instead of an error - which is exactly what kept this quiet, and is still the behaviour
+#' worth having on a build that reports neither.
+#'
+#' @return Zero to two paths, deduplicated, with anything missing or empty dropped. A
+#'   build whose BLAS and LAPACK are one library answers once rather than twice.
+#' @keywords internal
+#' @noRd
+math_libraries <- function() {
+  paths <- c(
+    unname(extSoftVersion()["BLAS"]),
+    tryCatch(La_library(), error = function(e) NA_character_)
+  )
+  unique(paths[!is.na(paths) & nzchar(paths)])
+}
+
+openmp_runtime_behind <- function(libraries = math_libraries(),
+                                  otool = Sys.which("otool")) {
+  # An early return rather than a guard, which is worth the distinction because it was
+  # measured: delete it and every test here still passes, since the `tryCatch` below
+  # reaches the same NULL. What it saves is a shell spawned for each library on a machine
+  # with no command line tools, where `Sys.which()` answers "".
+  if (!length(otool) || !nzchar(otool)) {
+    return(NULL)
+  }
+  dependencies <- function(path) {
+    if (!nzchar(path) || !file.exists(path)) {
+      return(character())
+    }
+    out <- tryCatch(
+      suppressWarnings(system2(otool, c("-L", path), stdout = TRUE, stderr = FALSE)),
+      error = function(e) character()
+    )
+    if (length(out) < 2L) {
+      return(character())
+    }
+    # The first line is the file's own name; every other is a dependency followed by its
+    # compatibility versions in brackets.
+    trimws(sub("[[:space:]]*\\(.*$", "", out[-1L]))
+  }
+  libraries <- libraries[!is.na(libraries) & nzchar(libraries)]
+  for (library in libraries) {
+    direct <- dependencies(library)
+    found <- grep("libomp", direct, value = TRUE, fixed = FALSE)
+    if (length(found)) {
+      return(found[[1L]])
+    }
+    # One hop out: a BLAS usually names its own implementation, and the OpenMP runtime
+    # hangs off that rather than off the library R was built against.
+    for (middle in grep("blas|lapack", direct, value = TRUE, ignore.case = TRUE)) {
+      found <- grep("libomp", dependencies(middle), value = TRUE)
+      if (length(found)) {
+        return(found[[1L]])
+      }
+    }
+  }
+  NULL
+}
+
+#' Say so before the engine loads torch, rather than letting the process end
+#'
+#' A warning and not a refusal: a refusal cannot be overridden by somebody holding a
+#' working combination this did not recognise, and the cost of being wrong is then a
+#' session that cannot run at all. Decided 2026-12-04.
+#' @keywords internal
+#' @noRd
+check_openmp_clash <- function(sysname = Sys.info()[["sysname"]], ...) {
+  if (!identical(sysname, "Darwin")) {
+    return(invisible(NULL))
+  }
+  runtime <- openmp_runtime_behind(...)
+  if (is.null(runtime)) {
+    return(invisible(NULL))
+  }
+  warning(
+    "platypus: this R already carries an OpenMP runtime - ", runtime, ".\n",
+    "  torch brings its own, and reticulate runs Python inside this very process, so the ",
+    "two meet.\n  The OpenMP runtime ends a program when that happens, with ",
+    "`OMP: Error #15` and no condition R can catch.\n",
+    "  An R whose BLAS carries no OpenMP - the build from CRAN, rather than one from a ",
+    "package manager - does not have this.\n  The runtime names ",
+    "KMP_DUPLICATE_LIB_OK=TRUE itself, and calls it unsafe in the same sentence: it may ",
+    "crash or silently produce wrong numbers.",
+    call. = FALSE
+  )
+  invisible(NULL)
+}
+
+#' The same check, at most once in a session
+#'
+#' `shim()`'s reason, one guard over: it is on the path of every engine call, and this one
+#' has to run BEFORE the import that loads torch rather than after it.
+#' @keywords internal
+#' @noRd
+check_openmp_clash_once <- function() {
+  if (isTRUE(.platypus$openmp_checked)) {
+    return(invisible(NULL))
+  }
+  .platypus$openmp_checked <- TRUE
+  check_openmp_clash()
+}
+
 .onLoad <- function(libname, pkgname) {
   check_reticulate_python()
   # Before `py_require()`, because the requirement is built from it and nothing after this
@@ -311,6 +455,10 @@ engine <- function() {
 #' @noRd
 shim <- function() {
   if (is.null(.platypus$shim)) {
+    # BEFORE the import rather than after it: that import is `import pyplatypus`, which
+    # loads torch, which is the moment the second OpenMP runtime arrives. A warning after
+    # it would be printed by a process that has already ended.
+    check_openmp_clash_once()
     .platypus$shim <- reticulate::import_from_path(
       "platypus_shim",
       path = system.file("python", package = "rplatypus", mustWork = TRUE)

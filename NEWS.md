@@ -23,6 +23,87 @@ drifted underneath it.
 
 ## [0.3.2] - unreleased
 
+### 2026-12-04 - macOS: two OpenMP runtimes in one process, said before the import
+
+**The engine it needs: `0.8.0a85`**, unchanged. This needs no engine release, because the
+clash is a property of the R the user already has rather than of anything the engine does.
+
+`maju116/rplatypus#349`. On an Apple M3 with R installed from Homebrew, the first call that
+crosses the bridge ends the session - `OMP: Error #15`, then `Abort trap: 6` - and this
+package said nothing first. The mechanism was measured on both halves rather than reasoned
+about: Homebrew's `r` depends on `openblas` and `openblas` depends on `libomp`, read off the
+formulae; and torch's arm64 macOS wheel ships its own `libomp.dylib`, read out of that
+wheel's central directory by an HTTP range rather than by downloading 81 MB. reticulate runs
+Python **inside the R process**, so both runtimes arrive in one program, and what an OpenMP
+runtime does about that is end the program. There is no condition R can catch.
+
+`shim()` asks before it imports, and the placement is the whole of it rather than a detail.
+The import is `import pyplatypus`, that loads torch, and that is the moment the second
+runtime arrives - so a warning after it would be printed by a process that has already
+stopped existing.
+
+**It follows the dependency chain rather than matching a name.** `openmp_runtime_behind()`
+asks what R's own BLAS and LAPACK pull in, asks the same of whatever those name, and reports
+the runtime it finds.
+
+**The first draft of this paragraph gave a reason for that which a field report then
+refuted, and it is corrected here rather than quietly dropped.** It argued that a search for
+`omp` over R's BLAS cannot match, because the chain runs `libRblas -> libopenblas -> libomp`
+and `openblas` does not carry those letters. On the M3 Pro that reported this,
+`libomp.dylib` is a **direct** dependency of the BLAS, so such a search would have matched.
+
+What that reading does establish is the better argument, and it gives it from both sides at
+once: the library there is called `libopenblasp`, where `p` is OpenBLAS's pthreads suffix,
+and it links `libomp` anyway. So a name is wrong in both directions - it misses an
+`openblas` that carries the runtime, and it clears a `libopenblasp` that is not clean.
+Asking about linkage is what is right, and the detection was calibrated against that exact
+chain before this was written.
+
+**A warning rather than a refusal, which is a decision and not caution.** An R whose BLAS
+carries no OpenMP - the build from CRAN, rather than one from a package manager - does not
+have this at all, so refusing would stop sessions that work. `check_openmp_clash()` names
+`KMP_DUPLICATE_LIB_OK=TRUE` because the runtime's own abort message names it, and repeats in
+the same breath what that runtime says about it: it may crash, or silently produce wrong
+numbers.
+
+**What is not claimed: this has never fired on a real machine.** There is no macOS here, so
+the message's content rests on the mechanism and the detection rests on following the chain,
+neither on a reading taken from the platform it is about. It goes into
+`measurements/macos-r-check.sh` first, where the next report from that machine exercises it
+for nothing. A guard written for a platform nobody here can run is a guard nothing here can
+catch.
+
+`tests/testthat/test-openmp-clash.R` holds it with twenty assertions over a fixture of empty
+library files and a stub `otool`: the chain followed to a runtime whose name does not mention
+it, a runtime named directly, LAPACK asked as well as BLAS, a pthread OpenBLAS left alone,
+`NULL` rather than an error on a machine with no command line tools, the warning firing on
+Darwin and nowhere else, and `shim()` asking before the import rather than after it. Seven
+mutations of the code, six caught - the seventh removes an early return whose own `tryCatch`
+reaches the same `NULL`, so it is recorded as unobservable rather than as a gap.
+
+**Calibrating the detection against that report is what found a defect in it, in the one
+place no test could look.** Its default argument read
+`extSoftVersion()[c("BLAS", "LAPACK")]`, and `extSoftVersion()` carries eleven names of
+which `LAPACK` is not one - so it answered the BLAS path and an `NA` the function then
+filtered away in silence. The LAPACK half never ran at all, while a test named *LAPACK is
+asked as well as BLAS* passed, because that test supplies the paths. A default argument is
+exercised by nothing when every test passes the argument in. It is `math_libraries()` now,
+its own function so that something can test it, reading `La_library()` for the half R does
+not report through `extSoftVersion()`.
+
+**And the first test written for that helper could not fail.** It asserted four things the
+helper guarantees by construction - no `NA`, nothing empty, a length floor, uniqueness -
+because the helper filters and deduplicates, so a mutation named *put the old expression
+back* passed. Four assertions replaced seven, and the two that bind are that R's reported
+BLAS and R's reported LAPACK are both in the answer.
+
+**And the `engine` job found a defect in that test file which the ordinary suite cannot
+see.** Those twenty assertions called the three internals bare. That resolves under
+`load_all`, which is the permissive form, and does not exist in an installed package, so the
+job running `test_dir` without a `package` argument gave eight errors. The suite against the
+published engine reads 2356 assertions before that repair and 2356 after it, which is the
+measurement rather than a reassurance about either.
+
 ### 2026-11-13 (later) - The number moves, because 0.3.1 is published
 
 **The engine it needs: `0.8.0a85`**, unchanged. Nothing about what the package does moves
